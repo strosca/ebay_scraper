@@ -1,0 +1,154 @@
+# Konfiguration für ebay_scraper (eBay-Radar)
+# Zugangsdaten stehen NICHT hier, sondern in .env (siehe .env.example).
+
+location:
+  country: DE
+  zip: "00000"            # <-- BITTE ANPASSEN: deine PLZ (für Versandkosten nach DE)
+
+api:
+  environment: production # production | sandbox
+  marketplace_id: EBAY_DE
+  accept_language: de-DE
+  timeout_seconds: 20     # Timeout pro HTTP-Request
+  max_retries: 4          # Wiederholungen bei 429 / 5xx / Netzwerkfehlern
+  backoff_base_seconds: 2 # Wartezeit 2, 4, 8, 16 s (+ Zufall); Retry-After hat Vorrang
+  daily_call_limit: 5000  # eBay-Standardlimit Browse API
+  daily_call_reserve: 250 # so viele Calls bleiben immer ungenutzt
+  daily_token_limit: 1000 # eBay-Limit für Token-Anfragen
+
+# Suchaufträge – NUR STARTWERTE.
+# Sobald state/tasks.json existiert (z. B. nach dem ersten Speichern in der Weboberfläche),
+# gelten die Aufträge von dort. Änderungen hier wirken dann nicht mehr.
+#
+# Jede Suche läuft getrennt je Kategorie × Suchbegriff × Angebotsformat (Sofort-Kaufen sortiert
+# nach Preis inkl. Versand; Auktionen nur, wenn sie innerhalb von auction_ends_within_hours enden).
+searches:
+  - id: intern_4tb
+    label: "4 TB intern (SATA)"
+    queries: ["4TB", "4 TB"]
+    category_ids: ["56083"]
+    category_names: ["Interne Festplatten"]
+    profile: festplatten          # Filterprofil (siehe unten "profiles")
+    buying_options: [FIXED_PRICE, AUCTION]
+    auction_ends_within_hours: 24
+    price_min_eur: 20             # API-Filter (Artikelpreis ohne Versand)
+    price_max_eur: null
+    conditions: [new, used, refurbished]
+    ends_on: null                 # letzter Tag, an dem gesucht wird (JJJJ-MM-TT) – null = unbegrenzt
+    max_results: 100              # günstigste N Treffer betrachten (max. 200)
+    detail_candidates: 20         # so viele Kandidaten per getItem laden und der KI geben
+    notes: "Für NAS: CMR bevorzugen, SMART-Werte prüfen."   # Hinweise für die KI-Analyse
+
+  - id: extern_4tb
+    label: "4 TB extern"
+    queries: ["4TB", "4 TB"]
+    category_ids: ["131553"]
+    category_names: ["Externe Festplatten"]
+    profile: festplatten
+    price_min_eur: 20
+    detail_candidates: 20
+
+  - id: extern_8tb
+    label: "8 TB extern"
+    queries: ["8TB", "8 TB"]
+    category_ids: ["131553"]
+    category_names: ["Externe Festplatten"]
+    profile: festplatten
+    price_min_eur: 40
+    detail_candidates: 5
+
+  - id: extern_12tb
+    label: "12 TB extern"
+    queries: ["12TB", "12 TB"]
+    category_ids: ["131553"]
+    category_names: ["Externe Festplatten"]
+    profile: festplatten
+    price_min_eur: 60
+    detail_candidates: 5
+
+prefilter:
+  # Allgemeiner Fake-Check: Sofort-Kaufen-Angebote unter cheap_ratio × Median-Gesamtpreis
+  # der übrigen Treffer gelten als verdächtig (erst ab cheap_min_results Treffern; nie bei Auktionen).
+  cheap_ratio: 0.35
+  cheap_min_results: 8
+
+# Filterprofile. Jeder Suchauftrag wählt eines. "extends" übernimmt die Regeln eines anderen Profils.
+# exclude_patterns: Grund -> Regex (Groß-/Kleinschreibung egal), geprüft gegen Titel + Zustand.
+# Statt eines Strings geht auch {pattern: ..., unless: ...}: nicht ausschließen, wenn "unless" passt.
+profiles:
+  allgemein:
+    label: "Allgemein"
+    description: "Für alle Kategorien: defekte Ware, Ersatzteile, Attrappen und Gesuche raus."
+    exclude_patterns:
+      defekt: '\bdefekt|\bkaputt\b|funktioniert\s+nicht|not\s+working'
+      ersatzteile: 'ersatzteil|for\s+parts|zum\s+ausschlachten'
+      bastler: 'bastler'
+      attrappe: '\battrappe\b|\bdummy\b|nur\s+(die\s+)?(ovp|verpackung|karton|box)\b|leerkarton|ohne\s+inhalt'
+      gesuch: '^\s*(suche|ich\s+suche|wtb)\b'
+      tausch: '\bnur\s+tausch\b'
+
+  festplatten:
+    label: "Festplatten (HDD)"
+    description: "Wie Allgemein, plus SAS/SSD/Zubehör/Bundles raus, Markenliste, Kapazitäts- und Mindestpreis-Check (Kapazität aus dem Suchbegriff)."
+    extends: allgemein
+    unit: TB                     # Preis je Einheit -> €/TB
+    capacity_check: true         # mehrere Kapazitäten im Titel / falsche Kapazität -> raus
+    # Mindestpreis (Artikelpreis + Versand) je Kapazität, nur Sofort-Kaufen.
+    # Zwischenwerte (z. B. 6 TB) nutzen den nächstkleineren Eintrag.
+    min_price_per_capacity:
+      4: 45
+      8: 80
+      12: 110
+    exclude_patterns:
+      sas: '\bSAS\b|\bSAS[-\s]?(interface|schnittstelle|12g|6g)'
+      ssd: '\bSSD\b|\bNVMe\b|\bM\.2\b'
+      leergehaeuse: 'leergeh[äa]use|leeres\s+geh[äa]use'
+      ohne_festplatte: 'ohne\s+(festplatte|hdd|platte|laufwerk)'
+      caddy: '\bcaddy|\btray\b'
+      rahmen: '\b(einbau)?rahmen\b'
+      adapter:
+        pattern: 'adapter\b'
+        unless: '(inkl\.?|incl\.?|mit|samt|\+)\s*(netzteil|strom|power)?[-\s/]*adapter'
+      kabel:
+        pattern: 'kabel\b'
+        unless: '(inkl\.?|incl\.?|mit|samt|\+)\s*(usb|usb[-\s]?[23](\.\d)?|usb[-\s]?c|sata|daten)?[-\s]*kabel'
+      nas_gehaeuse: 'nas[-\s]?geh[äa]use|leer[-\s]?nas|diskless'
+      bundle: '\b\d+\s*[x×]\s*\d+([.,]\d+)?\s*(tb|gb)\b|\b\d+\s*(stück|stk\.?)\b|\b(konvolut|paket|lot\s+of)\b'
+    # Marken-Whitelist (wirkt nur bei Aufträgen mit "Nur bekannte Marken")
+    brands:
+      Seagate: '\bseagate\b|\bbarracuda\b|\bironwolf\b|\bexos\b|\bskyhawk\b'
+      Western Digital: '\bwd\b|\bwestern\s*digital\b|\bwd\d|\bwd[-\s]?(red|blue|purple|black|gold|elements|my\s*book|my\s*passport)'
+      Toshiba: '\btoshiba\b'
+      HGST/Hitachi: '\bhgst\b|\bhitachi\b|\bultrastar\b|\bdeskstar\b'
+      Samsung: '\bsamsung\b'
+      Intenso: '\bintenso\b'
+      Maxtor: '\bmaxtor\b'
+      LaCie: '\blacie\b'
+      Verbatim: '\bverbatim\b'
+      HP/HPE: '\bhpe?\b|\bhewlett'
+      Dell: '\bdell\b'
+      Lenovo: '\blenovo\b'
+      Fujitsu: '\bfujitsu\b'
+
+  # Beispiel für ein eigenes Profil:
+  # waschmaschinen:
+  #   label: "Waschmaschinen"
+  #   extends: allgemein
+  #   exclude_patterns:
+  #     nur_teile: '\b(trommel|pumpe|platine|tür|bullauge)\b\s*(für|passend)'
+
+ranking:
+  max_entries_per_task: 25  # höchstens so viele Empfehlungen je Suchauftrag und Tag (Vorgabe für die KI)
+
+output:
+  images_per_item: 8
+  image_max_side_px: 1600   # nicht kleiner: Screenshots (z. B. SMART) müssen lesbar bleiben
+  image_jpeg_quality: 80
+
+retention:
+  result_images_days: 14    # Bilder in gems/ und rejected/ (JSON/Markdown bleiben)
+  inbox_days: 3             # unverarbeitete inbox/<datum>/ danach löschen
+
+web:
+  host: 0.0.0.0             # 0.0.0.0 = im ganzen LAN erreichbar, 127.0.0.1 = nur lokal
+  port: 8094

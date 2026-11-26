@@ -1,0 +1,18 @@
+# Geheimnisse – niemals committen
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Laufzeitdaten (Token-Cache, API-Zähler)
+.cache/
+
+# Logs (Ordner selbst bleibt, damit die Cron-Umleitung funktioniert)
+logs/*
+!logs/.gitkeep
+*.log

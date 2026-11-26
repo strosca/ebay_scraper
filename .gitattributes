@@ -1,0 +1,7 @@
+# Repo wird auf Windows entwickelt, läuft aber auf Debian:
+# alles mit LF ablegen, damit Shell-Skripte auf dem Thin Client laufen.
+* text=auto eol=lf
+*.sh text eol=lf
+*.jpg binary
+*.jpeg binary
+*.png binary

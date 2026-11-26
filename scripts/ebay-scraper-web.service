@@ -1,0 +1,25 @@
+# systemd-Unit für die Weboberfläche (Port aus config.yaml, Standard 8094).
+# Installation (Pfade/Benutzer anpassen!):
+#   sudo cp scripts/ebay-scraper-web.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now ebay-scraper-web
+[Unit]
+Description=eBay-Radar Weboberfläche (ebay_scraper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=BENUTZER
+WorkingDirectory=/home/BENUTZER/ebay_scraper
+ExecStart=/home/BENUTZER/ebay_scraper/.venv/bin/python -m ebay_scraper serve
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+# Härtung
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
