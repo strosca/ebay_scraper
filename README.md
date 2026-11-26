@@ -34,7 +34,8 @@ Ordner-Vertrag und Dateiformate: [docs/WORKFLOW.md](docs/WORKFLOW.md) · Auftrag
 
 ## Weboberfläche
 
-Das Menü klappt über ☰ oben links auf. Auf großen Bildschirmen ist es dauerhaft sichtbar.
+Das Menü klappt über ☰ oben links auf. Auf großen Bildschirmen ist es dauerhaft sichtbar. Unten im Menü
+wählst du die Darstellung: System, Hell oder Dunkel (wird gemerkt).
 
 - **Angebote:** drei Ansichten:
   - Empfehlungen der KI: je Suchauftrag eine Rangliste, höchstens 25

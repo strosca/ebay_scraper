@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 from datetime import date
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 import pytest
 
@@ -47,12 +47,12 @@ def test_pages_render(app: WebApp) -> None:
 def test_offers_link_to_ebay(app: WebApp) -> None:
     _, body, _ = get(app, "/")
     assert "https://www.ebay.de/itm/" in body and 'target="_blank"' in body and "noopener" in body
-    assert "Empfehlungen" in body and "eBay-<span>Radar</span>" in body and "HDD-Radar" not in body
+    assert "Empfehlungen" in body and "eBay-<b>Radar</b>" in body and "HDD-Radar" not in body
 
 
 def test_all_view_groups_by_task_with_ranking(app: WebApp) -> None:
     _, body, _ = get(app, "/")
-    assert body.count('<h2 class="group">') >= 2 and "Top " in body
+    assert body.count('class="ghead"') >= 2 and "Top " in body
     assert "€/TB" in body  # Preis je Einheit beim Profil Festplatten
     assert 'class="k">Betriebsstunden' in body  # Eigenschafts-Chip der (Demo-)KI
 
@@ -200,7 +200,7 @@ def test_compact_list_view_and_cookie(app: WebApp) -> None:
     assert "view=list" in body2
     # zurück zu Karten
     _, body3, headers3 = get(app, "/?view=cards", cookie="view=list")
-    assert 'class="card offer"' in body3 and headers3["Set-Cookie"].startswith("view=cards")
+    assert 'class="offer"' in body3 and headers3["Set-Cookie"].startswith("view=cards")
 
 
 def test_compact_rejected_shows_reason(app: WebApp) -> None:
@@ -237,7 +237,7 @@ def test_edit_page_market_tile_and_pickup(app: WebApp, config: Config) -> None:
 
 def test_market_delta_on_offers(app: WebApp) -> None:
     _, body, _ = get(app, "/")
-    assert "ggü. Median" in body and "· Median " in body
+    assert 'class="delta' in body and "unter Median" in body and "· Median " in body
 
 
 def test_status_page_checks_and_banner(app: WebApp, config: Config) -> None:
@@ -251,3 +251,33 @@ def test_status_page_checks_and_banner(app: WebApp, config: Config) -> None:
     assert 'class="banner bad"' in body and "Letzter Abruf fehlgeschlagen" in body
     _, body, _ = get(app, "/status")
     assert 'class="banner' not in body     # auf der Statusseite selbst kein Banner
+
+
+def test_theme_switch(app: WebApp) -> None:
+    status, _, headers = get(app, "/theme/dark?next=%2Ftasks%3Fmsg%3Dsaved")
+    assert status == 303 and headers["Location"] == "/tasks?msg=saved"
+    assert headers["Set-Cookie"].startswith("theme=dark")
+    _, body, _ = get(app, "/", cookie="theme=dark")
+    assert '<html lang="de" data-theme="dark">' in body
+    _, body, _ = get(app, "/", cookie="theme=system")
+    assert "data-theme=" not in body.split("<head>")[0] and 'media="(prefers-color-scheme: dark)"' in body
+    for bad in ("https://evil.example/", "//evil.example", "/x\r\nSet-Cookie: a=b"):
+        _, _, headers = get(app, "/theme/light?next=" + quote(bad, safe=""))
+        assert headers["Location"] in ("/", "/x"), bad
+
+
+def test_referrer_policy_keeps_same_origin_posts_working(app: WebApp) -> None:
+    # Mit "no-referrer" schicken Browser bei POST "Origin: null" – das würde jedes Speichern blockieren.
+    _, body, _ = get(app, "/tasks")
+    assert '<meta name="referrer" content="same-origin">' in body
+    assert post(app, "/tasks/intern_4tb/delete", "", host="radar:8094", origin="null")[0] == 403
+    assert post(app, "/tasks/intern_4tb/toggle", "", host="radar:8094", origin="http://radar:8094")[0] == 303
+
+
+def test_insights_and_empty_states(app: WebApp, config: Config) -> None:
+    _, body, _ = get(app, "/?tab=inbox")
+    assert 'class="insights"' in body and "Foto-Warnungen" in body and "Beste Ersparnis" in body
+    _, body, _ = get(app, "/?tab=rejected")
+    assert "Aussortiert" in body and "meist " in body
+    _, body, _ = get(app, "/gibtsnicht")
+    assert "Seite nicht gefunden" in body and 'class="empty"' in body
