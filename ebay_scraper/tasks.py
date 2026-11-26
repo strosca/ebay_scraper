@@ -55,6 +55,7 @@ class SearchSpec:
     price_max_eur: float | None = None
     conditions: list[str] = field(default_factory=lambda: ["new", "used", "refurbished"])
     ends_on: str | None = None       # letzter Suchtag (ISO-Datum) oder None
+    pickup_radius_km: int | None = None  # nur Abholung im Umkreis (km um die PLZ) – None = Versand
     max_results: int = 100
     detail_candidates: int = 10
     enabled: bool = True
@@ -150,6 +151,7 @@ def spec_from_dict(d: dict[str, Any], *, default_id: str | None = None) -> Searc
     hours = _num(d.get("auction_ends_within_hours", 24), "auction_ends_within_hours", errors, lo=1, hi=24 * 10)
     max_results = _num(d.get("max_results", 100), "max_results", errors, lo=1, hi=200, integer=True)
     detail = _num(d.get("detail_candidates", 10), "detail_candidates", errors, lo=1, hi=50, integer=True)
+    radius = _num(d.get("pickup_radius_km"), "pickup_radius_km", errors, lo=1, hi=500, integer=True)
 
     ends_on = str(d.get("ends_on") or "").strip() or None
     if ends_on:
@@ -181,6 +183,7 @@ def spec_from_dict(d: dict[str, Any], *, default_id: str | None = None) -> Searc
         price_max_eur=pmax,
         conditions=[c for c in CONDITION_IDS if c in conditions],
         ends_on=ends_on,
+        pickup_radius_km=int(radius) if radius else None,
         max_results=int(max_results if max_results is not None else 100),
         detail_candidates=int(detail if detail is not None else 10),
         enabled=_bool(d.get("enabled", True)),

@@ -1,4 +1,4 @@
-"""Kommandozeile: fetch, cleanup, check-auth, serve, summary."""
+"""Kommandozeile: fetch, analyze, cleanup, health, check-auth, serve, summary."""
 
 from __future__ import annotations
 
@@ -139,6 +139,19 @@ def _print_tree(path: Path, root: Path, max_items: int = 6) -> None:
         print(f"  … und {len(dirs) - max_items} weitere Artikel-Ordner")
 
 
+def _record_run(cache: Path, day: date, *, status: str, dry_run: bool, result: Any = None, message: str = "") -> None:
+    write_json(cache / "last_run.json", {
+        "date": day.isoformat(),
+        "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "status": status,
+        "message": message,
+        "candidates": getattr(result, "candidates", 0),
+        "api_calls": getattr(result, "api_calls", 0),
+        "errors": getattr(result, "errors", []),
+        "dry_run": dry_run,
+    })
+
+
 def cmd_fetch(config: Config, args: argparse.Namespace) -> int:
     day = args.date or date.today()
     tasks = load_tasks(config)
@@ -148,23 +161,21 @@ def cmd_fetch(config: Config, args: argparse.Namespace) -> int:
         result = _mock_fetch(out, day, tasks)
         cache = out.cache_dir
     else:
-        creds = load_credentials(config.root)
         from .fetch import run_fetch
         from .images import http_fetcher
+        from .notify import send
 
-        client = EbayClient(config, creds)
-        result = run_fetch(config, client, tasks, day=day, fetch_image=http_fetcher(config.api.timeout_seconds))
-        cache = config.cache_dir
-        out = config
+        out, cache = config, config.cache_dir
+        try:
+            creds = load_credentials(config.root)
+            client = EbayClient(config, creds)
+            result = run_fetch(config, client, tasks, day=day, fetch_image=http_fetcher(config.api.timeout_seconds))
+        except Exception as exc:  # noqa: BLE001 – festhalten + melden, dann normal weiterwerfen
+            _record_run(cache, day, status="error", dry_run=False, message=str(exc)[:500])
+            send(config, "eBay-Radar: Abruf fehlgeschlagen", str(exc)[:1000], priority="high", tags=["warning"])
+            raise
 
-    write_json(cache / "last_run.json", {
-        "date": day.isoformat(),
-        "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "candidates": result.candidates,
-        "api_calls": result.api_calls,
-        "errors": result.errors,
-        "dry_run": bool(args.dry_run),
-    })
+    _record_run(cache, day, status="ok", dry_run=bool(args.dry_run), result=result)
     print(f"{result.candidates} Kandidaten, {result.api_calls} API-Calls, {len(result.errors)} Fehler → {result.day_dir}")
     if args.dry_run:
         print()
@@ -187,6 +198,63 @@ def cmd_cleanup(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- analyze / health
+
+
+def cmd_analyze(config: Config, args: argparse.Namespace) -> int:
+    from .analyze import build_command, find_claude, pending_days, render_prompt, run_analysis
+    from .notify import send
+    from .results import format_summary, load_gems
+
+    if args.show_command:
+        days = pending_days(config) or ["JJJJ-MM-TT"]
+        claude = find_claude(config.analysis.claude_command) or config.analysis.claude_command
+        print(" ".join(build_command(config, claude)))
+        print(f"\n--- Prompt ({len(days)} Tag(e)) ---\n")
+        print(render_prompt(config, days))
+        return 0
+
+    res = run_analysis(config)
+    print(res.message)
+    if res.claude_result:
+        log.info("Claude: %s", res.claude_result.strip()[-1500:])
+    for day, errs in res.errors.items():
+        for e in errs[:10]:
+            print(f"  {day}: {e}")
+    for day in res.days_ok:
+        print(format_summary(config, day))
+
+    if res.status == "error":
+        send(config, "eBay-Radar: KI-Analyse fehlgeschlagen", res.message[:1000], priority="high", tags=["warning"])
+        return 1
+    if res.status == "ok" and config.notify.on_success:
+        lines, click = [], None
+        for day in res.days_ok:
+            for g in load_gems(config, day):
+                if g.rank == 1:
+                    price = f"{g.total_eur:.2f} €" if g.total_eur is not None else "?"
+                    lines.append(f"{g.title[:60]} – {price} ({g.verdict})")
+                    click = click or g.ebay_url
+        if lines:
+            send(config, f"eBay-Radar: {len(lines)} Top-Deal(s)", "\n".join(lines[:8]), tags=["moneybag"], click=click)
+    return 0
+
+
+def cmd_health(config: Config, args: argparse.Namespace) -> int:
+    from .health import problems, run_checks
+    from .notify import send
+
+    checks = run_checks(config)
+    icon = {"ok": "[OK]   ", "info": "[INFO] ", "warn": "[WARN] ", "bad": "[FEHLER]"}
+    for c in checks:
+        print(f"{icon[c.level]} {c.title}" + (f" – {c.detail}" if c.detail else ""))
+    probs = problems(checks)
+    if probs and args.notify:
+        send(config, "eBay-Radar: Bitte prüfen", "\n".join(f"• {c.title}: {c.detail}".rstrip(": ") for c in probs),
+             priority="high" if any(c.level == "bad" for c in probs) else "default", tags=["warning"])
+    return 1 if probs else 0
+
+
 # --------------------------------------------------------------------------- summary
 
 
@@ -206,6 +274,27 @@ def cmd_summary(config: Config, args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- serve
 
 
+def _seed_demo_market(demo: Config) -> None:
+    """Demo: 30 Tage plausiblen Marktpreis-Verlauf ergänzen (leicht fallend), damit die Sparklines etwas zeigen."""
+    import random
+
+    from .market import MarketStore
+
+    store = MarketStore(demo.state_dir / "market.json")
+    rnd = random.Random(7)
+    for tid, hist in list(store.tasks.items()):
+        if not hist:
+            continue
+        latest = hist[-1]
+        for i in range(30, 1, -1):
+            factor = 1 + 0.10 * (i / 30) + rnd.uniform(-0.03, 0.03)
+            entry = {k: v for k, v in latest.items() if k != "date"}
+            entry["median_eur"] = round(latest["median_eur"] * factor, 2)
+            entry["p25_eur"] = round(latest["p25_eur"] * factor, 2)
+            store.record(tid, (date.today() - timedelta(days=i)).isoformat(), entry)
+    store.save()
+
+
 def _prepare_demo(config: Config) -> Config:
     from .mock import simulate_ai
     from .results import list_days
@@ -223,9 +312,8 @@ def _prepare_demo(config: Config) -> Config:
         _mock_fetch(demo, yesterday, tasks)
         simulate_ai(demo.root, yesterday.isoformat())
         res = _mock_fetch(demo, date.today(), tasks)
-        write_json(demo.cache_dir / "last_run.json", {
-            "date": date.today().isoformat(), "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "candidates": res.candidates, "api_calls": res.api_calls, "errors": res.errors, "dry_run": True})
+        _record_run(demo.cache_dir, date.today(), status="ok", dry_run=True, result=res)
+        _seed_demo_market(demo)
     return demo
 
 
@@ -273,6 +361,14 @@ def build_parser() -> argparse.ArgumentParser:
                          help="gemockte Daten, keine API-Aufrufe; schreibt nach .cache/dry-run/")
     p_fetch.add_argument("--date", type=_parse_date, default=None, help="Datum des inbox-Ordners (JJJJ-MM-TT)")
     p_fetch.set_defaults(func=cmd_fetch)
+
+    p_ana = sub.add_parser("analyze", help="offene inbox-Tage mit der Claude-CLI analysieren (lokal)")
+    p_ana.add_argument("--show-command", action="store_true", help="nur Befehl und Prompt anzeigen, nichts ausführen")
+    p_ana.set_defaults(func=cmd_analyze)
+
+    p_health = sub.add_parser("health", help="Gesundheitscheck (Exit 1 bei Problemen)")
+    p_health.add_argument("--notify", action="store_true", help="bei Problemen Push-Nachricht senden (ntfy)")
+    p_health.set_defaults(func=cmd_health)
 
     p_clean = sub.add_parser("cleanup", help="alte Bilder und unverarbeitete inbox-Ordner löschen")
     p_clean.add_argument("--dry-run", action="store_true", help="nur anzeigen, nichts löschen")

@@ -21,7 +21,7 @@ def _iso_z(dt: datetime) -> str:
 
 
 def build_params(spec: SearchSpec, query: str, mode: str, *, country: str, now: datetime,
-                 category_id: str | None = None) -> dict[str, Any]:
+                 category_id: str | None = None, zip_code: str | None = None) -> dict[str, Any]:
     """Parameter für einen Suchaufruf. ``mode`` ist FIXED_PRICE oder AUCTION.
 
     Die Browse API akzeptiert nur eine Kategorie pro Aufruf – mehrere Kategorien = mehrere Aufrufe.
@@ -29,9 +29,19 @@ def build_params(spec: SearchSpec, query: str, mode: str, *, country: str, now: 
     filters = [
         f"buyingOptions:{{{mode}}}",
         f"itemLocationCountry:{country}",
-        f"deliveryCountry:{country}",
         "priceCurrency:EUR",
     ]
+    if spec.pickup_radius_km and zip_code:
+        # Nur Abholung im Umkreis (eBay verlangt alle vier pickup-Filter zusammen)
+        filters += [
+            "deliveryOptions:{SELLER_ARRANGED_LOCAL_PICKUP}",
+            f"pickupCountry:{country}",
+            f"pickupPostalCode:{zip_code}",
+            f"pickupRadius:{spec.pickup_radius_km}",
+            "pickupRadiusUnit:km",
+        ]
+    else:
+        filters.insert(2, f"deliveryCountry:{country}")
     if spec.price_min_eur is not None or spec.price_max_eur is not None:
         lo = f"{spec.price_min_eur:g}" if spec.price_min_eur is not None else ""
         hi = f"{spec.price_max_eur:g}" if spec.price_max_eur is not None else ""
@@ -84,18 +94,22 @@ def is_auction(item: dict[str, Any]) -> bool:
     return "AUCTION" in opts and "FIXED_PRICE" not in opts
 
 
-def run_search(client: SearchClient, spec: SearchSpec, *, country: str, now: datetime | None = None
-               ) -> list[dict[str, Any]]:
+def run_search(client: SearchClient, spec: SearchSpec, *, country: str, now: datetime | None = None,
+               zip_code: str | None = None, stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Alle Suchbegriffe × Angebotsformate abfragen, Dubletten entfernen, nach Gesamtpreis sortieren.
 
     Jeder Treffer bekommt ``_search_id`` und ``_mode``.
     """
     now = now or datetime.now(timezone.utc)
+    if spec.pickup_radius_km and not zip_code:
+        log.warning("Suche %s: Abholradius gesetzt, aber keine PLZ in config.yaml – suche ohne Umkreis", spec.id)
     seen: dict[str, dict[str, Any]] = {}
+    total_hits = 0
     combos = product(spec.category_ids or [None], spec.buying_options, spec.queries)
     for category, mode, query in combos:
-        params = build_params(spec, query, mode, country=country, now=now, category_id=category)
+        params = build_params(spec, query, mode, country=country, now=now, category_id=category, zip_code=zip_code)
         result = client.search(params)
+        total_hits += int(result.get("total") or 0)
         items = result.get("itemSummaries") or []
         log.info("Suche %s [%s, Kat. %s] „%s“: %d von %s Treffern", spec.id, mode, category or "alle",
                  query, len(items), result.get("total", "?"))
@@ -107,6 +121,8 @@ def run_search(client: SearchClient, spec: SearchSpec, *, country: str, now: dat
             item["_search_id"] = spec.id
             item["_mode"] = mode
             seen[key] = item
+    if stats is not None:
+        stats["total_hits"] = total_hits
     merged = list(seen.values())
     merged.sort(key=lambda it: (summary_total(it) is None, summary_total(it) or 0.0))
     return merged

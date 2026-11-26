@@ -21,6 +21,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from .api import EbayApiError
 from .config import Config, ConfigError, load_credentials
 from .filters import prefilter, select_candidates
+from .health import problems, run_checks
+from .market import MarketStore, delta_pct
 from .jsonio import read_json
 from .results import Offer, latest_run, list_days, load_gems, load_inbox, load_rejected
 from .search import is_auction, run_search, summary_price, summary_shipping, summary_total
@@ -204,13 +206,75 @@ padding-bottom:env(safe-area-inset-bottom)}
 a{color:var(--accent)}
 header.top{position:sticky;top:0;z-index:10;background:var(--card);border-bottom:1px solid var(--line);
 padding:0 max(16px,env(safe-area-inset-left)) 0 max(16px,env(safe-area-inset-right))}
-.top-inner{max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:8px;min-height:56px;min-width:0}
-.brand{font-weight:700;text-decoration:none;color:var(--text);white-space:nowrap;font-size:17px}
+.top-inner{max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:6px;min-height:56px;min-width:0}
+.ptitle{flex:1;min-width:0;font-weight:700;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hactions{display:flex;align-items:center;gap:6px}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;border:0;
+background:transparent;color:var(--text);cursor:pointer;flex:none;text-decoration:none;-webkit-tap-highlight-color:transparent}
+.iconbtn svg{width:22px;height:22px}
+.iconbtn:active{background:var(--chip)}
+@media (hover:hover){.iconbtn:hover{background:var(--chip)}}
+.iconbtn.primary{background:var(--accent);color:var(--accent-ink)}
+.iconbtn.danger{color:var(--bad)}
+.menu-btn{margin-left:-8px}
+.brand{font-weight:700;text-decoration:none;color:var(--text);white-space:nowrap;font-size:18px}
 .brand span{color:var(--accent)}
-nav.main{display:flex;gap:4px;margin-left:auto;overflow-x:auto;scrollbar-width:none}
-nav.main a{padding:10px 10px;border-radius:10px;text-decoration:none;color:var(--muted);font-weight:600;white-space:nowrap;
-min-height:44px;display:flex;align-items:center}
-nav.main a.on{background:var(--chip);color:var(--text)}
+.drawer{position:fixed;top:0;bottom:0;left:0;z-index:30;width:min(84vw,290px);background:var(--card);
+border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px;overflow-y:auto;
+padding:max(10px,env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+transform:translateX(-104%);transition:transform .22s ease;visibility:hidden}
+body.menu-open .drawer{transform:none;visibility:visible;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.scrim{position:fixed;inset:0;z-index:25;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s}
+body.menu-open .scrim{opacity:1;pointer-events:auto}
+body.menu-open{overflow:hidden}
+.dhead{display:flex;align-items:center;justify-content:space-between;min-height:48px;padding:0 0 8px 8px;margin-bottom:6px;
+border-bottom:1px solid var(--line)}
+.ditem{display:flex;align-items:center;gap:14px;padding:12px;border-radius:12px;min-height:50px;text-decoration:none;
+color:var(--text);font-weight:600}
+.ditem svg{width:22px;height:22px;color:var(--muted);flex:none}
+.ditem.on{background:var(--chip)}
+.ditem.on svg{color:var(--accent)}
+@media (hover:hover){.ditem:hover{background:var(--chip)}}
+.ditem .n{margin-left:auto;font-size:13px;color:var(--muted);font-weight:500}
+.sdot{margin-left:auto;width:10px;height:10px;border-radius:50%;background:var(--good);flex:none}
+.sdot.warn{background:var(--warn)}
+.sdot.bad{background:var(--bad)}
+.sdot.info,.sdot.off{background:var(--muted);opacity:.6}
+.dfoot{margin-top:auto;padding:12px 8px 0;border-top:1px solid var(--line);font-size:13px;color:var(--muted);line-height:1.6}
+@media (min-width:1200px){
+ body{padding-left:270px}
+ .drawer{width:270px;transform:none;visibility:visible;transition:none}
+ body.menu-open{overflow:auto}
+ body.menu-open .drawer{box-shadow:none}
+ .menu-btn,.dclose,.scrim{display:none}
+}
+.banner{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;margin-bottom:12px;text-decoration:none;
+font-weight:600;font-size:14px}
+.banner.bad{background:var(--bad-bg);color:var(--bad)}
+.banner.warn{background:var(--warn-bg);color:var(--warn)}
+.banner .more{margin-left:auto;font-weight:500;white-space:nowrap;opacity:.85}
+.jrow{display:flex;align-items:center;gap:4px;padding:6px 6px 6px 0;border-top:1px solid var(--line)}
+.jrow:first-child{border-top:0}
+.jmain{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;padding:8px 6px 8px 14px;text-decoration:none;color:var(--text)}
+.jtop{display:flex;align-items:center;gap:8px;min-width:0}
+.jtop .sdot{margin-left:0;width:9px;height:9px}
+.jt{font-weight:600;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jm{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jstat{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.jstat b{color:var(--text);font-weight:600}
+.spark{color:var(--muted);opacity:.85;flex:none;display:block}
+.spark-now{fill:var(--accent)}
+.markettile{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 16px;padding:14px}
+.markettile .lbl{grid-column:1;grid-row:1}
+.markettile .v{grid-column:1;grid-row:2;font-size:22px;font-weight:700}
+.markettile .spark{grid-column:2;grid-row:1/3;width:140px;height:44px}
+.markettile .d{grid-column:1/-1;grid-row:3;margin-top:4px}
+.checks{display:flex;flex-direction:column}
+.check{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-top:1px solid var(--line)}
+.check:first-child{border-top:0}
+.check .sdot{margin:6px 0 0}
+.check b{display:block;font-size:15px}
+.check span.d{font-size:13px;color:var(--muted)}
 main{max-width:1100px;margin:0 auto;padding:16px;min-width:0}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
 h1{font-size:22px;margin:4px 0 12px}
@@ -237,8 +301,6 @@ text-decoration:none;color:var(--muted);font-weight:600;min-height:44px;white-sp
 .seg a.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .seg .n{opacity:.8;font-weight:500}
 .filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:10px}
-.pagehead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 12px}
-.pagehead h1{margin:0}
 .viewtoggle{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
 .viewtoggle a{display:flex;align-items:center;justify-content:center;width:42px;min-height:44px;color:var(--muted)}
 .viewtoggle a+a{border-left:1px solid var(--line)}
@@ -379,6 +441,17 @@ FAVICON = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect wi
            "<circle cx='28' cy='28' r='4' fill='#fff'/></svg>")
 
 JS = """
+(function(){
+ var b=document.body, btn=document.querySelector('[data-menu]');
+ function setOpen(o){
+  b.classList.toggle('menu-open',o); if(btn) btn.setAttribute('aria-expanded',o?'true':'false');
+  if(o){var f=document.querySelector('#drawer .ditem.on')||document.querySelector('#drawer a'); if(f) f.focus();}
+  else if(btn && document.activeElement && document.activeElement.closest('#drawer')) btn.focus();
+ }
+ if(btn) btn.addEventListener('click',function(){setOpen(!b.classList.contains('menu-open'))});
+ document.querySelectorAll('[data-menu-close]').forEach(function(x){x.addEventListener('click',function(){setOpen(false)})});
+ document.addEventListener('keydown',function(e){if(e.key==='Escape') setOpen(false)});
+})();
 document.querySelectorAll('select[data-autosubmit]').forEach(function(s){s.addEventListener('change',function(){s.form.submit()})});
 (function(){var a=document.querySelector('.chips a.on'); if(a&&a.parentNode.scrollTo){a.parentNode.scrollTo({left:a.offsetLeft-a.parentNode.offsetLeft-16});}})();
 (function(){
@@ -416,14 +489,44 @@ document.querySelectorAll('select[data-autosubmit]').forEach(function(s){s.addEv
 """
 
 
-def layout(title: str, body: str, *, active: str = "", flash: str = "", demo: bool = False) -> str:
-    nav = "".join(
-        f'<a href="{href}" class="{"on" if key == active else ""}">{label}</a>'
-        for key, href, label in (("offers", "/", "Angebote"), ("tasks", "/tasks", "Suchen"), ("status", "/status", "Status"))
-    )
+def _svg(path: str) -> str:
+    return (f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            f'stroke-linejoin="round" aria-hidden="true">{path}</svg>')
+
+
+ICON_MENU = _svg('<path d="M4 7h16M4 12h16M4 17h16"/>')
+ICON_CLOSE = _svg('<path d="M6 6l12 12M18 6L6 18"/>')
+ICON_TAG = _svg('<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>')
+ICON_SEARCH = _svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>')
+ICON_PULSE = _svg('<path d="M3 12h4l3-8 4 16 3-8h4"/>')
+ICON_PLUS = _svg('<path d="M12 5v14M5 12h14"/>')
+ICON_EDIT = _svg('<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>')
+ICON_TRASH = _svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')
+ICON_EYE = _svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>')
+
+
+@dataclass
+class NavInfo:
+    offers: str = ""
+    tasks: str = ""
+    status_level: str = "ok"
+    foot: str = ""
+
+
+def layout(title: str, body: str, *, active: str = "", flash: str = "", demo: bool = False, actions: str = "",
+           nav: NavInfo | None = None, banner: str = "") -> str:
+    nav = nav or NavInfo()
+    items = (("offers", "/", ICON_TAG, "Angebote", f'<span class="n">{h(nav.offers)}</span>' if nav.offers else ""),
+             ("tasks", "/tasks", ICON_SEARCH, "Suchen", f'<span class="n">{h(nav.tasks)}</span>' if nav.tasks else ""),
+             ("status", "/status", ICON_PULSE, "Status",
+              f'<span class="sdot {h(nav.status_level)}" title="Zustand"></span>'))
+    links = "".join(
+        f'<a class="ditem{" on" if key == active else ""}" href="{href}"{" aria-current=page" if key == active else ""}>'
+        f'{icon}<span>{label}</span>{extra}</a>' for key, href, icon, label, extra in items)
     flash_html = f'<div class="flash" role="status">{h(flash)}</div>' if flash else ""
     demo_html = ('<div class="notice"><b>Demo-Modus:</b> gemockte Daten, keine echten eBay-Aufrufe.</div>'
                  if demo else "")
+    foot = f'<div class="dfoot">{nav.foot}</div>' if nav.foot else ""
     return f"""<!doctype html>
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -433,11 +536,54 @@ def layout(title: str, body: str, *, active: str = "", flash: str = "", demo: bo
 <title>{h(title)} · {APP_NAME}</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
-<style>{CSS}</style></head>
-<body><header class="top"><div class="top-inner"><a class="brand" href="/">eBay-<span>Radar</span></a><nav class="main">{nav}</nav></div></header>
-<main>{demo_html}{flash_html}{body}</main>
+<style>{CSS}</style>
+<noscript><style>.drawer{{position:static;transform:none;width:auto;box-shadow:none}}.menu-btn,.dclose{{display:none}}</style></noscript></head>
+<body>
+<header class="top"><div class="top-inner">
+ <button class="iconbtn menu-btn" type="button" aria-label="Menü öffnen" aria-controls="drawer" aria-expanded="false" data-menu>{ICON_MENU}</button>
+ <span class="ptitle">{h(title)}</span>
+ <div class="hactions">{actions}</div>
+</div></header>
+<div class="scrim" data-menu-close></div>
+<nav id="drawer" class="drawer" aria-label="Hauptmenü">
+ <div class="dhead"><a class="brand" href="/">eBay-<span>Radar</span></a>
+  <button class="iconbtn dclose" type="button" aria-label="Menü schließen" data-menu-close>{ICON_CLOSE}</button></div>
+ {links}
+ {foot}
+</nav>
+<main>{banner}{demo_html}{flash_html}{body}</main>
 <footer>{APP_NAME} · Daten über die offizielle eBay Browse API</footer>
 <script>{JS}</script></body></html>"""
+
+
+def sparkline(values: list[float], *, label: str, width: int = 88, height: int = 26) -> str:
+    """Mini-Verlauf: Linie in Zurückhaltefarbe, aktueller Wert als Punkt in Akzentfarbe, Beschreibung per <title>."""
+    vals = [float(v) for v in values if v is not None]
+    if len(vals) < 2:
+        return ""
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    pad = 4
+    step = (width - 2 * pad) / (len(vals) - 1)
+    pts = [(pad + i * step, pad + (height - 2 * pad) * (1 - (v - lo) / span)) for i, v in enumerate(vals)]
+    path = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+    x, y = pts[-1]
+    return (f'<svg class="spark" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" '
+            f'aria-label="{h(label)}"><title>{h(label)}</title>'
+            f'<polyline points="{path}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" '
+            f'stroke-linecap="round"/><circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" class="spark-now"/></svg>')
+
+
+def delta_html(pct: float | None, *, suffix: str = " ggü. Median", compact: bool = False) -> str:
+    """Abweichung vom Median: grün = deutlich günstiger, sonst neutral (günstiger ist für Käufer gut)."""
+    if pct is None:
+        return ""
+    sign = "−" if pct < 0 else "+"
+    text = f"{sign}{abs(pct):.0f} %"
+    cls = "good" if pct <= -10 else ("" if pct < 5 else "line")
+    if compact:
+        return f'<span class="t-{cls or "muted"}" title="{h(text + suffix)}">{h(text)}</span>'
+    return f'<span class="b {cls}">{h(text + suffix)}</span>'
 
 
 # --------------------------------------------------------------------------- App
@@ -514,8 +660,8 @@ class WebApp:
             if m == "POST" and action == "delete":
                 delete_task(self.config, tid)
                 return redirect("/tasks?msg=deleted")
-        return html_response(layout("Nicht gefunden", '<div class="empty">Seite nicht gefunden. <a href="/">Zur Übersicht</a></div>',
-                                    demo=self.demo), 404)
+        return self._page("Nicht gefunden",
+                          '<div class="card empty">Seite nicht gefunden. <a href="/">Zur Übersicht</a></div>', status=404)
 
     def _authorized(self, req: Request) -> bool:
         auth = req.headers.get("authorization", "")
@@ -537,6 +683,48 @@ class WebApp:
 
     def _task(self, tid: str) -> SearchSpec | None:
         return next((t for t in load_tasks(self.config) if t.id == tid), None)
+
+    def _checks(self) -> list[Any]:
+        return run_checks(self.config, demo=self.demo)
+
+    def _nav(self, checks: list[Any]) -> NavInfo:
+        cfg = self.config
+        tasks = load_tasks(cfg)
+        active = sum(1 for t in tasks if t.is_active())
+        gems_days = [d for d in list_days(cfg) if (cfg.gems_dir / f"{d}.json").exists()]
+        offers = ""
+        if gems_days:
+            data = read_json(cfg.gems_dir / f"{gems_days[0]}.json", default={}) or {}
+            offers = str(len(data.get("items", []))) if isinstance(data, dict) else ""
+        levels = [c.level for c in checks]
+        level = "bad" if "bad" in levels else "warn" if "warn" in levels else "ok"
+        run = latest_run(cfg) or {}
+        usage = read_json(cfg.cache_dir / "api_usage.json", default={}) or {}
+        foot = []
+        fin = parse_iso(run.get("finished_at"))
+        if fin:
+            foot.append(f"Letzter Abruf: {_when(fin)}")
+        ana = read_json(cfg.cache_dir / "last_analysis.json", default={}) or {}
+        afin = parse_iso(ana.get("finished_at"))
+        if afin and ana.get("status") in ("ok", "error"):
+            foot.append(f"KI-Analyse: {_when(afin)}{' ⚠' if ana.get('status') == 'error' else ''}")
+        if usage.get("date") == date.today().isoformat():
+            foot.append(f"API heute: {num(usage.get('api_calls', 0))} / {num(cfg.api.daily_call_limit)}")
+        return NavInfo(offers=offers, tasks=f"{active} aktiv", status_level=level, foot="<br>".join(h(f) for f in foot))
+
+    def _page(self, title: str, body: str, *, active: str = "", actions: str = "", flash: str = "",
+              status: int = 200, banner: bool = True) -> Response:
+        checks = self._checks()
+        banner_html = ""
+        if banner:
+            probs = problems(checks)
+            if probs:
+                first = probs[0]
+                more = f" (+{len(probs) - 1})" if len(probs) > 1 else ""
+                banner_html = (f'<a class="banner {first.level}" href="/status" role="status">⚠ {h(first.title)}{more}'
+                               f'<span class="more">Details ›</span></a>')
+        return html_response(layout(title, body, active=active, flash=flash, demo=self.demo, actions=actions,
+                                    nav=self._nav(checks), banner=banner_html), status)
 
     def _manifest(self) -> Response:
         data = {"name": APP_NAME, "short_name": APP_NAME, "start_url": "/", "display": "standalone",
@@ -590,10 +778,10 @@ class WebApp:
         days = list_days(self.config)
         tasks = {t.id: t for t in load_tasks(self.config)}
         if not days:
-            body = ("<h1>Angebote</h1><div class='card empty'><p><b>Noch keine Daten.</b></p>"
-                    "<p>Der Abruf läuft täglich um 18:00, die KI-Analyse um 19:00.</p>"
+            body = ("<div class='card empty'><p><b>Noch keine Daten.</b></p>"
+                    "<p>Der Abruf läuft täglich um 18:00, direkt danach bewertet die KI die Angebote.</p>"
                     "<p><a class='btn primary' href='/tasks'>Suchaufträge ansehen</a></p></div>")
-            return html_response(layout("Angebote", body, active="offers", demo=self.demo))
+            return self._page("Angebote", body, active="offers")
 
         # Jeder Tab hat eigene Tage; ohne Auswahl zeigt jeder Tab seinen neuesten.
         cfg = self.config
@@ -620,6 +808,15 @@ class WebApp:
         view_param = req.q("view")
         view = view_param if view_param in VIEWS else _cookie(req, "view")
         view = view if view in VIEWS else "cards"
+
+        # Marktvergleich: Abweichung vom Median des jeweiligen Auftrags am jeweiligen Tag
+        market = MarketStore(cfg.state_dir / "market.json")
+        for group in data.values():
+            for o in group:
+                entry = market.on(o.search_id or "", o.day)
+                if entry:
+                    o.market_median = entry.get("median_eur")
+                    o.market_delta = delta_pct(o.total_eur, o.market_median)
 
         offers = data[tab]
         order = list(tasks)
@@ -685,12 +882,14 @@ class WebApp:
                 label = tasks[tid].label if tid in tasks else tid
                 more = (f' <a class="small" href="{h(link(task=tid))}">nur diese</a>')
                 note = f"Top {len(group)}" if tab == "gems" else f"{len(group)} Angebot{'' if len(group) == 1 else 'e'}"
+                med = group[0].market_median if group else None
+                if med:
+                    note += f" · Median {eur(med, digits=0)}"
                 parts.append(f'<h2 class="group">{h(label)} <span class="muted">{note}</span>{more}</h2>'
                              + render(group, show_task=False))
             cards = "".join(parts)
-        body = (f"<div class='pagehead'><h1>Angebote</h1>{toggle}</div>"
-                f"<nav class='seg' aria-label='Ansicht'>{seg}</nav>{filters}{chips}{cards}")
-        resp = html_response(layout("Angebote", body, active="offers", demo=self.demo))
+        body = f"<nav class='seg' aria-label='Ansicht'>{seg}</nav>{filters}{chips}{cards}"
+        resp = self._page("Angebote", body, active="offers", actions=toggle)
         if view_param in VIEWS:
             resp.headers["Set-Cookie"] = f"view={view_param}; Path=/; Max-Age=31536000; SameSite=Lax"
         return resp
@@ -699,22 +898,15 @@ class WebApp:
 
     def page_tasks(self, req: Request) -> Response:
         tasks = load_tasks(self.config)
-        total_calls = sum(t.estimated_calls() for t in tasks if t.is_active())
-        budget = self.config.api.daily_call_limit
-        pct = min(100, round(100 * total_calls / budget)) if budget else 0
-        cards = "".join(_task_card(t, self.config) for t in tasks) or '<div class="card empty">Noch keine Suchaufträge.</div>'
-        body = f"""
-<h1>Suchaufträge</h1>
-<p class="muted small">Alle aktiven Aufträge laufen täglich um 18:00 und werden um 19:00 von der KI analysiert –
-je Auftrag eine Rangliste mit höchstens {self.config.ranking.max_entries_per_task} Empfehlungen.</p>
-<a class="btn primary block" href="/tasks/new">+ Neuer Suchauftrag</a>
-<div class="card stat" style="margin:12px 0">
-  <div class="small muted">Geschätzte API-Calls pro Lauf</div>
-  <div><b>{total_calls}</b> <span class="muted">von {num(budget)} pro Tag</span></div>
-  <div class="meter"><i style="width:{max(pct, 1)}%"></i></div>
-</div>
-<div class="grid">{cards}</div>"""
-        return html_response(layout("Suchaufträge", body, active="tasks", flash=FLASH.get(req.q("msg"), ""), demo=self.demo))
+        market = MarketStore(self.config.state_dir / "market.json")
+        add = (f'<a class="iconbtn primary" href="/tasks/new" aria-label="Neuer Suchauftrag" '
+               f'title="Neuer Suchauftrag">{ICON_PLUS}</a>')
+        if tasks:
+            body = '<div class="list">' + "".join(_task_row(t, self.config, market) for t in tasks) + "</div>"
+        else:
+            body = ('<div class="card empty"><p><b>Noch keine Suchaufträge.</b></p>'
+                    '<p>Tippe oben rechts auf <b>+</b>, um den ersten anzulegen.</p></div>')
+        return self._page("Suchen", body, active="tasks", actions=add, flash=FLASH.get(req.q("msg"), ""))
 
     def page_task_form(self, req: Request, tid: str | None, *, values: dict[str, Any] | None = None,
                        errors: dict[str, str] | None = None) -> Response:
@@ -726,9 +918,15 @@ je Auftrag eine Rangliste mit höchstens {self.config.ranking.max_entries_per_ta
                 values = spec.to_dict()
             else:
                 values = SearchSpec(id="", label="", queries=[], detail_candidates=10).to_dict()
-        body = _task_form(values, errors or {}, original_id=tid, config=self.config)
+        body = ""
+        actions = ""
+        if tid:
+            body = _market_tile(MarketStore(self.config.state_dir / "market.json"), tid)
+            actions = (f'<a class="iconbtn" href="/tasks/{h(tid)}/preview" aria-label="Vorschau (Live-Suche)" '
+                       f'title="Vorschau (Live-Suche)">{ICON_EYE}</a>')
+        body += _task_form(values, errors or {}, original_id=tid, config=self.config)
         title = "Suchauftrag bearbeiten" if tid else "Neuer Suchauftrag"
-        return html_response(layout(title, body, active="tasks", demo=self.demo), 400 if errors else 200)
+        return self._page(title, body, active="tasks", actions=actions, status=400 if errors else 200)
 
     def save_task(self, req: Request) -> Response:
         original = req.f("original_id") or None
@@ -752,6 +950,7 @@ je Auftrag eine Rangliste mit höchstens {self.config.ranking.max_entries_per_ta
             "auction_ends_within_hours": req.f("auction_ends_within_hours", "24"),
             "conditions": req.flist("conditions"),
             "ends_on": req.f("ends_on"),
+            "pickup_radius_km": req.f("pickup_radius_km"),
             "max_results": req.f("max_results", "100"),
             "detail_candidates": req.f("detail_candidates", "10"),
             "enabled": bool(req.f("enabled")),
@@ -785,18 +984,21 @@ je Auftrag eine Rangliste mit höchstens {self.config.ranking.max_entries_per_ta
         if not spec:
             return redirect("/tasks")
         calls = max(1, len(spec.category_ids)) * len(spec.queries) * len(spec.buying_options)
-        head = (f"<h1>Vorschau: {h(spec.label)}</h1><p class='muted small'>Live-Suche ohne Detailabruf – "
+        head = (f"<h2 style='margin-top:0'>{h(spec.label)}</h2><p class='muted small'>Live-Suche ohne Detailabruf – "
                 f"verbraucht ca. {calls} API-Calls. Es wird nichts gespeichert.</p>")
+        back = (f'<a class="iconbtn" href="/tasks/{h(spec.id)}/edit" aria-label="Bearbeiten" title="Bearbeiten">'
+                f'{ICON_EDIT}</a>')
         try:
             client = self._client()
         except ConfigError as exc:
             body = head + f"<div class='notice'>{h(str(exc))}</div><a class='btn' href='/tasks'>Zurück</a>"
-            return html_response(layout("Vorschau", body, active="tasks", demo=self.demo))
+            return self._page("Vorschau", body, active="tasks", actions=back)
         try:
-            found = run_search(client, spec, country=self.config.country)
+            found = run_search(client, spec, country=self.config.country,
+                               zip_code=None if self.config.zip_is_placeholder else self.config.zip_code)
         except EbayApiError as exc:
             body = head + f"<div class='error'>Suche fehlgeschlagen: {h(str(exc))}</div><a class='btn' href='/tasks'>Zurück</a>"
-            return html_response(layout("Vorschau", body, active="tasks", demo=self.demo))
+            return self._page("Vorschau", body, active="tasks", actions=back)
         result = prefilter(found, spec, self.config.prefilter)
         chosen = {id(i) for i in select_candidates(result.kept, spec.detail_candidates)}
         reasons: dict[str, list[dict[str, Any]]] = {}
@@ -823,7 +1025,7 @@ je Auftrag eine Rangliste mit höchstens {self.config.ranking.max_entries_per_ta
 {('<div class="grid three">' + kept_cards + '</div>') if kept_cards else '<div class="card empty">Kein Treffer hat den Vorfilter überstanden.</div>'}
 <h2>Aussortiert ({len(result.rejected)})</h2>
 {rej_html or '<p class="muted">Nichts aussortiert.</p>'}"""
-        return html_response(layout("Vorschau", body, active="tasks", demo=self.demo))
+        return self._page("Vorschau", body, active="tasks", actions=back)
 
     def _client(self) -> Any:
         if self.client_factory:
@@ -844,49 +1046,82 @@ je Auftrag eine Rangliste mit höchstens {self.config.ranking.max_entries_per_ta
         if usage.get("date") != date.today().isoformat():
             usage = {}
         run = latest_run(cfg) or {}
-        try:
-            load_credentials(cfg.root)
-            creds_ok = True
-        except ConfigError:
-            creds_ok = False
+        ana = read_json(cfg.cache_dir / "last_analysis.json", default={}) or {}
         tasks = load_tasks(cfg)
-        active = [t for t in tasks if t.is_active()]
-        expired = [t for t in tasks if t.enabled and t.is_expired()]
+        est = sum(t.estimated_calls() for t in tasks if t.is_active())
+        limit = cfg.api.daily_call_limit
         calls = int(usage.get("api_calls", 0))
-        pct = min(100, round(100 * calls / cfg.api.daily_call_limit)) if cfg.api.daily_call_limit else 0
-        days = list_days(cfg)
+        pct = min(100, round(100 * calls / limit)) if limit else 0
+        est_pct = min(100, round(100 * est / limit)) if limit else 0
         log_tail = _tail(cfg.logs_dir / "ebay_scraper.log", 60)
 
-        run_html = "<p class='muted'>Noch kein Lauf.</p>"
+        checks = self._checks()
+        checks_html = "".join(
+            f'<div class="check"><span class="sdot {h(c.level)}"></span><div><b>{h(c.title)}</b>'
+            + (f'<span class="d">{h(c.detail)}</span>' if c.detail else "") + "</div></div>" for c in checks)
+
+        def kv(rows: list[tuple[str, str]]) -> str:
+            return "<dl class='kv'>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>"
+
+        ok_badge, bad_badge = '<span class="b good">ok</span>', '<span class="b bad">fehlgeschlagen</span>'
+        run_html = "<p class='muted small'>Noch kein Abruf.</p>"
         if run:
-            finished = parse_iso(run.get("finished_at"))
-            run_html = (f"<dl class='kv'><dt>Zeit</dt><dd>{finished.astimezone():%d.%m.%Y %H:%M} Uhr</dd>" if finished else "<dl class='kv'>")
-            run_html += (f"<dt>Kandidaten</dt><dd>{run.get('candidates', '–')}</dd>"
-                         f"<dt>API-Calls</dt><dd>{run.get('api_calls', '–')}</dd>"
-                         f"<dt>Fehler</dt><dd>{len(run.get('errors') or [])}</dd>"
-                         f"<dt>Modus</dt><dd>{'Probelauf (Mock)' if run.get('dry_run') else 'echt'}</dd></dl>")
-        exp_txt = f", {len(expired)} abgelaufen" if expired else ""
-        body = f"""<h1>Status</h1>
+            fin = parse_iso(run.get("finished_at"))
+            rows = [("Zeit", h(_when(fin)) if fin else "–"),
+                    ("Ergebnis", bad_badge if run.get("status") == "error" else ok_badge),
+                    ("Kandidaten", str(run.get("candidates", "–"))), ("API-Calls", str(run.get("api_calls", "–")))]
+            if run.get("message"):
+                rows.append(("Meldung", h(str(run["message"]))))
+            if run.get("errors"):
+                rows.append(("Teilfehler", str(len(run["errors"]))))
+            if run.get("dry_run"):
+                rows.append(("Modus", "Probelauf (Mock)"))
+            run_html = kv(rows)
+
+        ana_html = "<p class='muted small'>Noch keine Analyse.</p>"
+        if ana:
+            fin = parse_iso(ana.get("finished_at"))
+            state = {"ok": ok_badge, "error": bad_badge,
+                     "nothing": '<span class="b">nichts zu tun</span>'}.get(str(ana.get("status")), "–")
+            rows = [("Zeit", h(_when(fin)) if fin else "–"), ("Ergebnis", state)]
+            if ana.get("days_ok"):
+                rows.append(("Tage", h(", ".join(de_date(d) for d in ana["days_ok"]))))
+            if ana.get("duration_seconds"):
+                dur = f"{float(ana['duration_seconds']) / 60:.1f} Min."
+                if ana.get("num_turns"):
+                    dur += f" · {ana['num_turns']} Runden"
+                rows.append(("Dauer", dur))
+            if ana.get("status") == "error" and ana.get("message"):
+                rows.append(("Meldung", h(str(ana["message"])[:400])))
+            ana_html = kv(rows)
+
+        zip_txt = "–" if cfg.zip_is_placeholder else h(cfg.zip_code)
+        plan = kv([("18:00", "aufräumen → abrufen → KI-Analyse"), ("21:00", "Wächter: meldet, wenn etwas fehlt"),
+                   ("Umgebung", f"{h(cfg.api.environment)} · {h(cfg.api.marketplace_id)} · PLZ {zip_txt}")])
+        body = f"""<div class="card checks" style="margin-bottom:12px">{checks_html}</div>
 <div class="grid">
- <div class="card stat"><div class="small muted">API-Calls heute</div><div class="v">{num(calls)} <span class="small muted">/ {num(cfg.api.daily_call_limit)}</span></div>
+ <div class="card stat"><div class="small muted">API-Calls heute</div>
+   <div class="v">{num(calls)} <span class="small muted">/ {num(limit)}</span></div>
    <div class="meter"><i style="width:{max(pct, 1)}%"></i></div>
-   <div class="small muted">Token-Anfragen heute: {usage.get('token_requests', 0)} / {cfg.api.daily_token_limit}</div></div>
- <div class="card stat"><div class="small muted">Einrichtung</div>
-   <dl class="kv"><dt>API-Schlüssel</dt><dd>{'<span class="b good">vorhanden</span>' if creds_ok else '<span class="b bad">fehlen (.env)</span>'}</dd>
-   <dt>PLZ</dt><dd>{'<span class="b warn">nicht gesetzt</span>' if cfg.zip_is_placeholder else h(cfg.zip_code)}</dd>
-   <dt>Umgebung</dt><dd>{h(cfg.api.environment)} · {h(cfg.api.marketplace_id)}</dd>
-   <dt>Aufträge</dt><dd>{len(active)} aktiv von {len(tasks)}{exp_txt}</dd>
-   <dt>Daten</dt><dd>{len(days)} Tage, neuester: {h(de_date(days[0])) if days else '–'}</dd></dl></div>
+   <div class="small muted">Geschätzt pro Lauf: {est} Calls ({est_pct} % des Tageslimits) ·
+   Token-Anfragen: {usage.get('token_requests', 0)} / {cfg.api.daily_token_limit}</div></div>
  <div class="card stat"><div class="small muted">Letzter Abruf</div>{run_html}</div>
- <div class="card stat"><div class="small muted">Zeitplan (Europe/Berlin)</div>
-   <dl class="kv"><dt>18:00</dt><dd>Angebote holen + pushen</dd><dt>19:00</dt><dd>KI-Analyse (Cloud)</dd><dt>20:00</dt><dd>Ergebnisse holen</dd></dl></div>
+ <div class="card stat"><div class="small muted">Letzte KI-Analyse (Claude-CLI)</div>{ana_html}</div>
+ <div class="card stat"><div class="small muted">Zeitplan (Cron, Europe/Berlin)</div>{plan}</div>
 </div>
 <h2>Log (letzte Zeilen)</h2>
 <pre class="log">{h(log_tail) or 'Noch keine Log-Einträge.'}</pre>"""
-        return html_response(layout("Status", body, active="status", demo=self.demo))
+        return self._page("Status", body, active="status", banner=False)
 
 
 # --------------------------------------------------------------------------- Bausteine
+
+
+def _when(dt: datetime) -> str:
+    local = dt.astimezone()
+    d = (date.today() - local.date()).days
+    prefix = {0: "heute", 1: "gestern"}.get(d, f"{local:%d.%m.}")
+    return f"{prefix} {local:%H:%M}"
 
 
 def _day_label(d: str) -> str:
@@ -986,6 +1221,8 @@ def _offer_card(o: Offer, tasks: dict[str, SearchSpec], *, show_task: bool = Tru
     price_line = f"<strong>{eur(o.total_eur)}</strong>"
     if o.unit_price:
         price_line += f' <span class="muted small">{unit_text(o.unit_price)}</span>'
+    if o.market_delta is not None:
+        price_line += " " + delta_html(o.market_delta)
     if o.kind == "inbox" and o.price_eur is not None:
         ship = "Versand ?" if o.shipping_eur is None else ("versandkostenfrei" if o.shipping_eur == 0 else f"+ {eur(o.shipping_eur)} Versand")
         price_line += f' <span class="muted small">({eur(o.price_eur)} {ship})</span>'
@@ -1043,6 +1280,8 @@ def _offer_row(o: Offer, tasks: dict[str, SearchSpec], *, show_task: bool = True
         meta.append(f'<span class="v-{h(o.verdict)}">{h(o.verdict)}</span>')
     if o.kind == "rejected" and o.category:
         meta.append(f'<span class="t-bad">{h(CATEGORY_LABELS.get(o.category, o.category))}</span>')
+    if o.market_delta is not None and o.kind != "rejected":
+        meta.append(delta_html(o.market_delta, compact=True))
     if o.is_auction:
         txt, cls = ends_short(o.ends_at)
         meta.append(f'<span class="t-{cls or "muted"}">⏱ {h(txt) or "Auktion"}</span>')
@@ -1105,36 +1344,79 @@ def _summary_card(item: dict[str, Any], chosen: bool) -> str:
 </article>"""
 
 
-def _task_card(t: SearchSpec, config: Config) -> str:
+def _trend_html(trend: float | None, suffix: str) -> str:
+    if trend is None:
+        return ""
+    cls = "t-good" if trend <= -3 else "t-warn" if trend >= 3 else "t-muted"
+    sign = "−" if trend < 0 else "+"
+    return f'<span class="{cls}">{sign}{abs(trend):.0f} %{suffix}</span>'
+
+
+def _task_row(t: SearchSpec, config: Config, market: MarketStore) -> str:
+    """Eine Zeile je Suchauftrag: Zustand, Name, Eckdaten, Marktpreis-Verlauf – Tippen öffnet die Bearbeitung."""
     cats = ", ".join(t.category_label(i) for i in range(len(t.category_ids))) or "alle Kategorien"
     lo, hi = t.price_min_eur, t.price_max_eur
-    price = ("beliebig" if lo is None and hi is None else
-             f"ab {eur(lo, digits=0)}" if hi is None else
-             f"bis {eur(hi, digits=0)}" if lo is None else f"{eur(lo, digits=0)} – {eur(hi, digits=0)}")
-    formats = " + ".join(["Sofort-Kaufen"] * ("FIXED_PRICE" in t.buying_options)
-                         + [f"Auktionen (< {t.auction_ends_within_hours:g} h)"] * ("AUCTION" in t.buying_options))
-    conds = ", ".join(CONDITION_LABELS[c] for c in t.conditions)
-    queries = ", ".join(f"„{h(q)}“" for q in t.queries)
-    profile = config.prefilter.profile(t.profile).label
-    expired = t.is_expired()
-    runtime = (f'<span class="b bad">abgelaufen am {h(de_date(t.ends_on))}</span>' if expired
-               else f"bis {h(de_date(t.ends_on))}" if t.ends_on else "unbegrenzt")
-    notes = f'<p class="small" style="margin:0"><b>Für die KI:</b> {h(t.notes)}</p>' if t.notes else ""
-    off = "" if t.is_active() else " off"
-    return f"""<article class="card task{off}">
-<div class="task-head"><h3>{h(t.label)}</h3>
- <form method="post" action="/tasks/{h(t.id)}/toggle"><button class="switch{' on' if t.enabled else ''}" aria-pressed="{str(t.enabled).lower()}">{'Aktiv' if t.enabled else 'Pausiert'}</button></form></div>
-<div class="small muted">{queries} · {h(cats)}</div>
-<dl class="kv"><dt>Preis</dt><dd>{price}</dd><dt>Format</dt><dd>{h(formats)}</dd><dt>Zustand</dt><dd>{h(conds)}</dd>
-<dt>Filter</dt><dd>{h(profile)}</dd><dt>Laufzeit</dt><dd>{runtime}</dd>
-<dt>Umfang</dt><dd>{t.max_results} Treffer, {t.detail_candidates} an die KI (≈ {t.estimated_calls()} Calls)</dd></dl>
-{notes}
-<div class="actions">
- <a class="btn" href="/tasks/{h(t.id)}/edit">Bearbeiten</a>
- <a class="btn" href="/tasks/{h(t.id)}/preview">Vorschau</a>
- <form method="post" action="/tasks/{h(t.id)}/delete" onsubmit="return confirm('Suchauftrag „{h(t.label)}“ wirklich löschen?')">
-  <button class="btn danger">Löschen</button></form>
-</div></article>"""
+    if lo is None and hi is None:
+        price = ""
+    elif hi is None:
+        price = f"ab {eur(lo, digits=0)}"
+    elif lo is None:
+        price = f"bis {eur(hi, digits=0)}"
+    else:
+        price = f"{eur(lo, digits=0)}–{eur(hi, digits=0)}"
+    if t.is_expired():
+        state, state_txt = "bad", f"abgelaufen am {de_date(t.ends_on)}"
+    elif not t.enabled:
+        state, state_txt = "off", "pausiert"
+    else:
+        state, state_txt = "ok", (f"bis {de_date(t.ends_on)}" if t.ends_on else "")
+    parts = [", ".join(f"„{q}“" for q in t.queries), cats]
+    if price:
+        parts.append(price)
+    if t.pickup_radius_km:
+        parts.append(f"Abholung ≤ {t.pickup_radius_km} km")
+    if state_txt:
+        parts.append(state_txt)
+    hist = market.history(t.id, last=30)
+    stat = ""
+    if hist:
+        last = hist[-1]
+        spark_label = (f"Median-Verlauf {t.label}: {eur(hist[0]['median_eur'], digits=0)} → "
+                       f"{eur(last['median_eur'], digits=0)} ({len(hist)} Tage)")
+        stat = (f'<span class="jstat">{sparkline([e["median_eur"] for e in hist], label=spark_label)}'
+                f'<span>Median <b>{eur(last["median_eur"], digits=0)}</b></span>'
+                f'{_trend_html(market.trend_pct(t.id), " / 30 T.")}'
+                f'<span>{last.get("count", "?")} Angebote</span></span>')
+    label = h(t.label)
+    return f"""<div class="jrow">
+ <a class="jmain" href="/tasks/{h(t.id)}/edit">
+  <span class="jtop"><span class="sdot {state}" title="{h(state_txt or 'aktiv')}"></span><span class="jt">{label}</span></span>
+  <span class="jm">{h(" · ".join(parts))}</span>
+  {stat}
+ </a>
+ <a class="iconbtn" href="/tasks/{h(t.id)}/edit" aria-label="{label} bearbeiten" title="Bearbeiten">{ICON_EDIT}</a>
+ <form method="post" action="/tasks/{h(t.id)}/delete" onsubmit="return confirm('Suchauftrag „{label}“ wirklich löschen?')">
+  <button class="iconbtn danger" aria-label="{label} löschen" title="Löschen">{ICON_TRASH}</button></form>
+</div>"""
+
+
+def _market_tile(market: MarketStore, task_id: str) -> str:
+    hist = market.history(task_id, last=60)
+    if not hist:
+        return ""
+    last = hist[-1]
+    unit = ""
+    if last.get("unit_median"):
+        unit_name = str(last.get("unit", "")).removeprefix("€/")
+        unit = f" · {eur(last['unit_median'])}/{h(unit_name)}"
+    label = f"Median-Verlauf über {len(hist)} Tage, aktuell {eur(last['median_eur'])}"
+    trend = _trend_html(market.trend_pct(task_id), " in 30 Tagen") or "noch kein Verlauf"
+    return f"""<div class="card markettile" style="margin-bottom:14px">
+ <div class="small muted lbl">Vergleichspreis (Median)</div>
+ {sparkline([e["median_eur"] for e in hist], label=label, width=140, height=44)}
+ <div class="v">{eur(last["median_eur"])}<span class="small muted" style="font-weight:500">{unit}</span></div>
+ <div class="small muted d">{trend} · unteres Quartil {eur(last.get("p25_eur"))} · {last.get("count", "?")} Angebote nach Vorfilter am {de_date(last["date"])}</div>
+</div>"""
 
 
 def _form_values(data: dict[str, Any]) -> dict[str, Any]:
@@ -1181,10 +1463,12 @@ def _task_form(v: dict[str, Any], errors: dict[str, str], *, original_id: str | 
     if unknown:
         general_err = f'<div class="error">{h("; ".join(unknown.values()))}</div>'
 
-    return f"""<h1>{'Suchauftrag bearbeiten' if original_id else 'Neuer Suchauftrag'}</h1>
-{general_err}
+    zip_hint = ("<b>Achtung:</b> location.zip in config.yaml ist noch nicht gesetzt – ohne PLZ wird der Radius ignoriert."
+                if config.zip_is_placeholder else f"Um deine PLZ {h(config.zip_code)}.")
+    return f"""{general_err}
 <form class="stack" method="post" action="/tasks/save" novalidate>
 <input type="hidden" name="original_id" value="{h(original_id or '')}">
+<label class="pill" style="align-self:flex-start"><input type="checkbox" name="enabled" value="1"{checked(bool(v.get('enabled', True)))}>Aktiv – wird täglich gesucht</label>
 <fieldset><legend>Was suchst du?</legend>
  <label class="f">Name {err('label')}<input name="label" value="{val('label')}" placeholder="z. B. Waschmaschine bis 400 €" maxlength="80" autocomplete="off"></label>
  <label class="f">Suchbegriffe {err('queries')}
@@ -1219,7 +1503,10 @@ def _task_form(v: dict[str, Any], errors: dict[str, str], *, original_id: str | 
  <div class="pills">{cond_pills}</div>
  <span class="hint">Defekte Ware und Ersatzteile werden immer aussortiert.</span>
 </fieldset>
-<fieldset><legend>Laufzeit</legend>
+<fieldset><legend>Abholung &amp; Laufzeit</legend>
+ <label class="f">Nur Abholung im Umkreis von … km {err('pickup_radius_km')}
+  <span class="hint">Leer = Versand deutschlandweit. Sinnvoll für Großes wie Waschmaschine oder Auto. {zip_hint}</span>
+  <input name="pickup_radius_km" inputmode="numeric" value="{val('pickup_radius_km')}" placeholder="z. B. 50"></label>
  <label class="f">Suchen bis einschließlich {err('ends_on')}<span class="hint">Leer = unbegrenzt. Danach pausiert der Auftrag automatisch.</span>
   <input type="date" name="ends_on" value="{val('ends_on')}"></label>
 </fieldset>
@@ -1244,7 +1531,6 @@ def _task_form(v: dict[str, Any], errors: dict[str, str], *, original_id: str | 
   <input name="extra_excludes" value="{h(', '.join(v.get('extra_excludes') or []))}" autocapitalize="off"></label>
  <div class="pills">
   <label class="pill"><input type="checkbox" name="require_known_brand" value="1"{checked(bool(v.get('require_known_brand', True)))}>Nur bekannte Marken</label>
-  <label class="pill"><input type="checkbox" name="enabled" value="1"{checked(bool(v.get('enabled', True)))}>Aktiv</label>
  </div>
  <span class="hint">„Nur bekannte Marken“ wirkt nur bei Profilen mit Markenliste (z. B. Festplatten).</span>
  </div></details></fieldset>

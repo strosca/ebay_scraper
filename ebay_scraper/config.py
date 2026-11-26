@@ -86,6 +86,22 @@ class RankingSettings:
 
 
 @dataclass(frozen=True)
+class AnalysisSettings:
+    """Lokale KI-Analyse über die Claude-Code-CLI (Headless, Abo-Login – kein API-Key)."""
+
+    claude_command: str
+    model: str | None
+    timeout_minutes: int
+    prompt_file: str
+
+
+@dataclass(frozen=True)
+class NotifySettings:
+    ntfy_url: str | None        # z. B. https://ntfy.sh/mein-geheimes-topic – None = aus
+    on_success: bool            # auch bei Erfolg die Top-Deals schicken
+
+
+@dataclass(frozen=True)
 class RetentionSettings:
     result_images_days: int
     inbox_days: int
@@ -109,6 +125,8 @@ class Config:
     ranking: RankingSettings
     retention: RetentionSettings
     web: WebSettings
+    analysis: AnalysisSettings
+    notify: NotifySettings
     raw: dict[str, Any] = field(repr=False, default_factory=dict)
 
     @property
@@ -253,6 +271,8 @@ def load_config(path: Path | None = None) -> Config:
     ret = raw.get("retention") or {}
     web = raw.get("web") or {}
     rank = raw.get("ranking") or {}
+    ana = raw.get("analysis") or {}
+    ntf = raw.get("notify") or {}
     return Config(
         root=path.resolve().parent,
         country=str(loc.get("country", "DE")),
@@ -285,6 +305,16 @@ def load_config(path: Path | None = None) -> Config:
             inbox_days=int(ret.get("inbox_days", 3)),
         ),
         web=WebSettings(host=str(web.get("host", "0.0.0.0")), port=int(web.get("port", 8094))),
+        analysis=AnalysisSettings(
+            claude_command=str(ana.get("claude_command") or "claude"),
+            model=(str(ana["model"]) if ana.get("model") else None),
+            timeout_minutes=int(ana.get("timeout_minutes", 60)),
+            prompt_file=str(ana.get("prompt_file") or "prompts/analyse.md"),
+        ),
+        notify=NotifySettings(
+            ntfy_url=(str(ntf["ntfy_url"]).strip() if ntf.get("ntfy_url") else None),
+            on_success=bool(ntf.get("on_success", False)),
+        ),
         raw=raw,
     )
 

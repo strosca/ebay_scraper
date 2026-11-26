@@ -1,18 +1,13 @@
 from __future__ import annotations
 
-import importlib.util
 import json
-import shutil
 from datetime import date
 
-from ebay_scraper.config import REPO_ROOT, Config
+from ebay_scraper import validate
+from ebay_scraper.config import Config
 from ebay_scraper.fetch import run_fetch
 from ebay_scraper.mock import DEMO_EXTRA_TASKS, MockEbayClient, mock_image_fetcher, simulate_ai
 from ebay_scraper.tasks import load_tasks, spec_from_dict
-
-_spec = importlib.util.spec_from_file_location("validate_results", REPO_ROOT / "scripts" / "validate_results.py")
-validate = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(validate)  # type: ignore[union-attr]
 
 DAY = "2026-11-24"
 

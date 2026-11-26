@@ -35,6 +35,7 @@ searches:
     price_max_eur: null
     conditions: [new, used, refurbished]
     ends_on: null                 # letzter Tag, an dem gesucht wird (JJJJ-MM-TT) – null = unbegrenzt
+    pickup_radius_km: null        # nur Angebote mit Abholung im Umkreis (km um location.zip) – null = Versand
     max_results: 100              # günstigste N Treffer betrachten (max. 200)
     detail_candidates: 20         # so viele Kandidaten per getItem laden und der KI geben
     notes: "Für NAS: CMR bevorzugen, SMART-Werte prüfen."   # Hinweise für die KI-Analyse
@@ -144,6 +145,18 @@ output:
   images_per_item: 8
   image_max_side_px: 1600   # nicht kleiner: Screenshots (z. B. SMART) müssen lesbar bleiben
   image_jpeg_quality: 80
+
+analysis:
+  claude_command: claude    # Claude-Code-CLI (Login mit deinem Claude-Abo, kein API-Key)
+  model: null               # z. B. "sonnet" oder "opus"; null = Standard deines Abos
+  timeout_minutes: 60       # danach wird der Lauf abgebrochen
+  prompt_file: prompts/analyse.md
+
+notify:
+  # Push-Nachrichten über ntfy (App fürs Handy, selbst hostbar). Leer = aus.
+  # Das Topic ist das "Passwort" – lang und zufällig wählen, z. B. https://ntfy.sh/ebay-radar-x7Kq9mPz
+  ntfy_url: null
+  on_success: false         # true = nach jeder Analyse die Top-Deals schicken (sonst nur bei Problemen)
 
 retention:
   result_images_days: 14    # Bilder in gems/ und rejected/ (JSON/Markdown bleiben)

@@ -43,6 +43,9 @@ class Offer:
     first_seen: str | None = None
     price_history: list[dict[str, Any]] = field(default_factory=list)
     condition: str | None = None
+    market_median: float | None = None   # Median des Auftrags am Tag (state/market.json)
+    market_delta: float | None = None    # Abweichung in % (negativ = günstiger)
+    photo_duplicates: int = 0
 
     @property
     def unit_value(self) -> float | None:
@@ -164,6 +167,7 @@ def load_inbox(config: Config, day: str) -> list[Offer]:
             hints=[h for h in hints if isinstance(h, dict)], seller_type=item.get("seller_type"),
             returns_accepted=item.get("returns_accepted"), first_seen=c.get("first_seen"),
             price_history=list(item.get("price_history") or []), condition=item.get("condition"),
+            photo_duplicates=len(item.get("photo_duplicates") or []),
         ))
     return out
 

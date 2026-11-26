@@ -206,3 +206,48 @@ def test_compact_list_view_and_cookie(app: WebApp) -> None:
 def test_compact_rejected_shows_reason(app: WebApp) -> None:
     _, body, _ = get(app, "/?tab=rejected&view=list")
     assert 'class="reason"' in body and 'class="t-bad"' in body
+
+
+def test_drawer_navigation(app: WebApp) -> None:
+    _, body, _ = get(app, "/")
+    assert 'id="drawer"' in body and 'data-menu' in body and 'aria-current=page' in body
+    for href in ('href="/"', 'href="/tasks"', 'href="/status"'):
+        assert href in body
+    assert "aktiv</span>" in body          # Zähler im Menü
+
+
+def test_tasks_page_is_list_with_plus(app: WebApp) -> None:
+    _, body, _ = get(app, "/tasks")
+    assert 'href="/tasks/new"' in body and 'aria-label="Neuer Suchauftrag"' in body
+    assert body.count('class="jrow"') == len(load_tasks(app.config))
+    assert '/tasks/intern_4tb/edit' in body and '/tasks/intern_4tb/delete' in body
+    assert "/toggle" not in body           # Pausieren nur noch im Formular
+    assert 'class="spark"' in body and "Median" in body
+
+
+def test_edit_page_market_tile_and_pickup(app: WebApp, config: Config) -> None:
+    _, body, _ = get(app, "/tasks/intern_4tb/edit")
+    assert "Vergleichspreis" in body and 'name="pickup_radius_km"' in body and "/tasks/intern_4tb/preview" in body
+    post(app, "/tasks/save", "original_id=waschmaschine&label=W&queries=waschmaschine&buying_options=FIXED_PRICE"
+                             "&conditions=used&pickup_radius_km=40&enabled=1")
+    assert next(t for t in load_tasks(config) if t.id == "waschmaschine").pickup_radius_km == 40
+    _, body, _ = get(app, "/tasks")
+    assert "Abholung ≤ 40 km" in body
+
+
+def test_market_delta_on_offers(app: WebApp) -> None:
+    _, body, _ = get(app, "/")
+    assert "ggü. Median" in body and "· Median " in body
+
+
+def test_status_page_checks_and_banner(app: WebApp, config: Config) -> None:
+    from ebay_scraper.jsonio import write_json
+
+    _, body, _ = get(app, "/status")
+    assert 'class="card checks"' in body and "Letzte KI-Analyse" in body and "Geschätzt pro Lauf" in body
+    write_json(config.cache_dir / "last_run.json", {"status": "error", "message": "eBay down",
+                                                    "finished_at": "2026-11-25T17:00:00+00:00"})
+    _, body, _ = get(app, "/tasks")
+    assert 'class="banner bad"' in body and "Letzter Abruf fehlgeschlagen" in body
+    _, body, _ = get(app, "/status")
+    assert 'class="banner' not in body     # auf der Statusseite selbst kein Banner

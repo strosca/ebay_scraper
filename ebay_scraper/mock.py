@@ -78,7 +78,7 @@ def _hdd_templates(cap: int, external: bool) -> list[dict[str, Any]]:
             dict(t=f"HGST Ultrastar 7K6000 {c}TB HUS7260{c}0ALE610 SATA", f=0.55, ship=6.49, cond="Gebraucht",
                  auction=True, ends_h=4, hours=41022, realloc=0, pending=2, biz=False),
             dict(t=f"Seagate Barracuda {c}TB ST{c}000DM004 SATA 3,5\"", f=0.9, ship=4.5, cond="Gebraucht",
-                 hours=9876, realloc=0, pending=0, smr=True, biz=False),
+                 hours=9876, realloc=0, pending=0, smr=True, biz=False, img_of=0),
             dict(t=f"WD Purple {c}TB WD{c}0PURZ Überwachung", f=0.7, ship=5.0, cond="Gebraucht",
                  auction=True, ends_h=20, hours=30500, realloc=0, pending=0, biz=False),
         ]
@@ -205,7 +205,9 @@ class MockEbayClient:
         lid = str(110_000_000_000 + key * 1000 + idx)
         price = float(t["price"])
         auction = bool(t.get("auction"))
-        img_base = f"https://i.ebayimg.com/images/g/mock-{lid}"
+        # "img_of": Foto eines anderen Angebots (anderer Verkäufer) wiederverwenden -> Fake-Indiz für die Foto-Prüfung
+        img_lid = str(110_000_000_000 + key * 1000 + t["img_of"]) if "img_of" in t else lid
+        img_base = f"https://i.ebayimg.com/images/g/mock-{img_lid}"
         cat = next((c for c in MOCK_CATEGORIES if c["id"] == category), None)
         summary: dict[str, Any] = {
             "itemId": f"v1|{lid}|0",
@@ -239,7 +241,10 @@ class MockEbayClient:
             else:
                 coupon["message"] = f"{cp['percent']} % Rabatt mit Code PROZENT10"
             coupons.append(coupon)
-        extra_imgs = [{"imageUrl": f"{img_base}-smart/s-l500.jpg"}] if t.get("hours") is not None else []
+        # SMART-Screenshot mit den Werten dieses Artikels (in der URL kodiert, damit der Bildgenerator sie kennt)
+        smart_vals = "-".join(str(t.get(k) or 0) for k in ("hours", "realloc", "pending", "cycles"))
+        extra_imgs = ([{"imageUrl": f"https://i.ebayimg.com/images/g/mock-{lid}-smart-{smart_vals}/s-l500.jpg"}]
+                      if t.get("hours") is not None else [])
         extra_imgs.append({"imageUrl": f"{img_base}-b/s-l500.jpg"})
         detail.update({
             "description": _description(t),
@@ -318,7 +323,8 @@ def mock_image_fetcher(url: str) -> bytes:
 
     lid = re.search(r"mock-(\d+)", url)
     seed = int(hashlib.sha1(url.encode()).hexdigest()[:6], 16)
-    smart = "-smart/" in unquote(url)
+    smart_m = re.search(r"-smart-(\d+)-(\d+)-(\d+)-(\d+)/", unquote(url))
+    smart = smart_m is not None
     try:
         font = ImageFont.load_default(size=36)
         small = ImageFont.load_default(size=26)
@@ -331,8 +337,9 @@ def mock_image_fetcher(url: str) -> bytes:
         d.text((24, 16), "CrystalDiskInfo (Demo)", fill="white", font=font)
         d.rectangle((40, 110, 400, 220), fill=(80, 170, 90))
         d.text((70, 140), "Status: Gut", fill="white", font=font)
-        rows = [("05", "Reallocated Sectors Count", "0"), ("09", "Power-On Hours", "12345"),
-                ("0C", "Power Cycle Count", "87"), ("C5", "Current Pending Sector", "0"),
+        hours, realloc, pending, cycles = smart_m.groups()  # type: ignore[union-attr]
+        rows = [("05", "Reallocated Sectors Count", realloc), ("09", "Power-On Hours", hours),
+                ("0C", "Power Cycle Count", cycles), ("C5", "Current Pending Sector", pending),
                 ("C6", "Uncorrectable Sector Count", "0")]
         for i, (aid, name, raw) in enumerate(rows):
             y = 280 + i * 70
@@ -340,15 +347,28 @@ def mock_image_fetcher(url: str) -> bytes:
             d.text((160, y), name, fill=(30, 30, 30), font=small)
             d.text((1300, y), raw, fill=(30, 30, 30), font=small)
     else:
+        import random
+
+        rnd = random.Random(seed)
         hue = (seed % 120 + 40, (seed >> 4) % 120 + 60, (seed >> 8) % 120 + 90)
         img = Image.new("RGB", (1600, 1200), hue)
         d = ImageDraw.Draw(img)
+        # „Fotohintergrund“: viele zufällige Flächen, damit es kein flaches Bild ist
+        for _ in range(260):
+            x, y = rnd.randrange(0, 1600), rnd.randrange(0, 1200)
+            w, hh = rnd.randrange(30, 260), rnd.randrange(30, 220)
+            shade = tuple(max(0, min(255, c + rnd.randrange(-90, 90))) for c in hue)
+            (d.ellipse if rnd.random() < 0.5 else d.rectangle)((x, y, x + w, y + hh), fill=shade)
         d.rounded_rectangle((300, 250, 1300, 950), radius=40, fill=(225, 225, 230))
         d.rectangle((420, 380, 1180, 700), fill=(255, 255, 255))
         d.text((460, 420), "Produktfoto (Demo)", fill=(20, 20, 20), font=font)
         d.text((460, 500), f"Artikel {lid.group(1) if lid else '?'}", fill=(60, 60, 60), font=small)
+        # Fotos klein als JPEG (schnell); Screenshots bleiben PNG, damit die Umwandlung getestet wird
+        buf = io.BytesIO()
+        img.resize((800, 600), Image.Resampling.BILINEAR).save(buf, "JPEG", quality=88)
+        return buf.getvalue()
     buf = io.BytesIO()
-    img.save(buf, "PNG")  # bewusst PNG, damit die JPEG-Umwandlung getestet wird
+    img.save(buf, "PNG")
     return buf.getvalue()
 
 
